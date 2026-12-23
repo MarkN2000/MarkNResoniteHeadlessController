@@ -338,6 +338,74 @@ func TestGitHubSelectionAndDownloadValidation(t *testing.T) {
 	}
 }
 
+func TestRMLStartupUpdate(t *testing.T) {
+	s, _ := mustStore(t)
+	const loader = "ResoniteModLoader.dll"
+	const harmony = "0Harmony.dll"
+	src := &Source{Repo: OfficialRepo, Tag: "5.0.9", Asset: loader}
+	original := Version{Source: src, Files: []File{put(t, s, loader, 1), put(t, s, harmony, 2)}}
+	st := State{Entries: []Entry{{ID: "rml", Current: original, UpdateSource: src}}}
+	commit(t, s, State{}, st)
+	tag := "v5.0.10"
+	failHarmony := true
+	requests := 0
+	g := GitHub{Client: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		requests++
+		base := "/" + OfficialRepo + "/releases/download/" + tag + "/"
+		var b []byte
+		switch r.URL.Path {
+		case "/repos/" + OfficialRepo + "/releases/latest":
+			release := Release{Tag: tag}
+			for _, name := range []string{loader, harmony} {
+				release.Assets = append(release.Assets, Asset{Name: name, Size: 1024, URL: "https://github.com" + base + name})
+			}
+			b, _ = json.Marshal(release)
+		case base + loader:
+			b = testDLL(3)
+		case base + harmony:
+			if failHarmony {
+				return nil, io.ErrUnexpectedEOF
+			}
+			b = testDLL(4)
+		default:
+			t.Fatal(r.URL)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(b))}, nil
+	})}}
+	update := func() (string, error) { return s.UpdateRML(context.Background(), g, load(t, s)) }
+	if _, err := update(); err != nil || requests != 0 {
+		t.Fatal("RML無効時に通信", err)
+	}
+	next := load(t, s)
+	next.Find("rml").Enabled = true
+	commit(t, s, st, next)
+	if _, err := update(); !errors.Is(err, ErrDownload) {
+		t.Fatal(err)
+	}
+	if args, err := s.LaunchArgs(); err != nil || len(args) == 0 || load(t, s).Entries[0].Current.Source.Tag != src.Tag {
+		t.Fatal("Harmony取得失敗後に旧版で起動できない", err)
+	}
+	failHarmony = false
+	if got, err := update(); got != tag || err != nil {
+		t.Fatal(got, err)
+	}
+	e := load(t, s).Entries[0]
+	if e.Current.Source.Tag != tag || e.Previous == nil || e.Previous.Source.Tag != src.Tag {
+		t.Fatal("更新履歴が不正", e)
+	}
+	for p, marker := range map[string]byte{loaderPath: 3, "rml_libs/0Harmony.dll": 4} {
+		if b, err := s.read(p); err != nil || !bytes.Equal(b, testDLL(marker)) {
+			t.Fatal(p, err)
+		}
+	}
+	for _, tag = range []string{"5.0.10", "5.0.8"} {
+		requests = 0
+		if got, err := update(); got != "" || err != nil || requests != 1 {
+			t.Fatal("同版・旧版を取得", got, err, requests)
+		}
+	}
+}
+
 func TestGitHubPrereleases(t *testing.T) {
 	ctx := context.Background()
 	stable := Release{Tag: "v1", Assets: []Asset{{Name: "Mod.dll"}, {Name: "readme.txt"}}}

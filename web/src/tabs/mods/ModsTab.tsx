@@ -103,7 +103,6 @@ export function ModsTab({ status }: { status: api.Status | null }) {
       {(status?.state !== "stopped" || !info.canModify) && <Text size="sm" c="dimmed">{info.busy ? t("mods.busy") : t("mods.stopRequired")}</Text>}
       <InspectorCard title="ResoniteModLoader">
         {rml ? row(rml) : <Group justify="space-between" py="sm"><Text size="sm" c="dimmed">{t("mods.notInstalled")}</Text><InspectorButton disabled={!editable} loading={action.busy} onClick={installRML}>{t("mods.install")}</InspectorButton></Group>}
-        <Text size="xs" c="dimmed">{t("mods.harmony")}</Text>
       </InspectorCard>
       <InspectorCard title={t("mods.list")}>
         <Group justify="flex-end" py="sm" gap="xs"><InspectorButton disabled={!editable} onClick={() => setDialog({ kind: "upload" })}>{t("mods.upload")}</InspectorButton><InspectorButton disabled={!editable} onClick={() => setDialog({ kind: "github" })}>{t("mods.github")}</InspectorButton></Group>

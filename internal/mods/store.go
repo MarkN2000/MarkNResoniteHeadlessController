@@ -59,6 +59,17 @@ type Entry struct {
 	PreviousUpdateSource *Source  `json:"previousUpdateSource,omitempty"`
 }
 
+func (e *Entry) Replace(version Version) {
+	previous := e.Current
+	e.Previous = &previous
+	e.PreviousUpdateSource = e.UpdateSource
+	e.Current = version
+	// 手動差し替えでも登録済みのGitHub更新元を保持する。導入版だけ不明になる。
+	if version.Source != nil {
+		e.UpdateSource = version.Source
+	}
+}
+
 type State struct {
 	Entries []Entry `json:"entries"`
 }

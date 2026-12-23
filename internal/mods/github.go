@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/mod/semver"
 )
 
 var ErrDownload = errors.New("GitHubから取得できませんでした")
@@ -191,4 +193,61 @@ func (g GitHub) Download(ctx context.Context, repo string, r Release, name strin
 		err = fmt.Errorf("%w: 受信サイズが一致しません", ErrDownload)
 	}
 	return b, err
+}
+
+func (store *Store) DownloadVersion(ctx context.Context, g GitHub, repo string, release Release, asset string, rml bool) (Version, error) {
+	names := []string{asset}
+	if rml {
+		names = append(names, "0Harmony.dll")
+	}
+	version := Version{AddedAt: time.Now().UTC(), Source: &Source{Repo: repo, Tag: release.Tag, Asset: asset}}
+	for _, name := range names {
+		b, err := g.Download(ctx, repo, release, name)
+		if err != nil {
+			return Version{}, err
+		}
+		f, err := store.PutDLL(name, b)
+		if err != nil {
+			return Version{}, err
+		}
+		version.Files = append(version.Files, f)
+	}
+	return version, nil
+}
+
+func (store *Store) UpdateRML(ctx context.Context, g GitHub, st State) (string, error) {
+	e := st.Find("rml")
+	if e == nil || !e.Enabled {
+		return "", nil
+	}
+	source := e.Current.Source
+	if source == nil || !strings.EqualFold(source.Repo, OfficialRepo) {
+		return "", fmt.Errorf("%w: RMLの導入元が不明です", ErrInvalid)
+	}
+	release, err := g.Release(ctx, OfficialRepo, "", false)
+	if err != nil {
+		return "", err
+	}
+	current := "v" + strings.TrimPrefix(source.Tag, "v")
+	latest := "v" + strings.TrimPrefix(release.Tag, "v")
+	if !semver.IsValid(current) || !semver.IsValid(latest) || semver.Prerelease(latest) != "" {
+		return "", fmt.Errorf("%w: RMLのバージョンを比較できません (%s → %s)", ErrInvalid, source.Tag, release.Tag)
+	}
+	if semver.Compare(latest, current) <= 0 {
+		return "", nil
+	}
+	next := State{Entries: append([]Entry(nil), st.Entries...)}
+	version, err := store.DownloadVersion(ctx, g, OfficialRepo, release, "ResoniteModLoader.dll", true)
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err == nil {
+		next.Find("rml").Replace(version)
+		err = store.Commit(st, next)
+	}
+	if err != nil {
+		store.Cleanup()
+		return "", err
+	}
+	return release.Tag, nil
 }

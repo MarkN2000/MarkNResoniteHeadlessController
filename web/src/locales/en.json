@@ -26,7 +26,6 @@
     "stopRequired": "Stop the headless and wait for pending operations to finish before making changes.",
     "notInstalled": "Not installed",
     "install": "Install",
-    "harmony": "Harmony is managed together with RML.",
     "upload": "Upload DLL",
     "github": "Add from GitHub",
     "empty": "No mods added yet",

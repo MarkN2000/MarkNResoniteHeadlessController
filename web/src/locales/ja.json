@@ -26,7 +26,6 @@
     "stopRequired": "変更するにはヘッドレスを停止し、進行中の処理の完了を待ってください。",
     "notInstalled": "未導入",
     "install": "導入",
-    "harmony": "Harmonyも一緒に管理します。",
     "upload": "DLLをアップロード",
     "github": "GitHubから追加",
     "empty": "Modはまだありません",

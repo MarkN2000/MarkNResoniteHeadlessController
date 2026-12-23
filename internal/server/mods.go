@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -151,14 +152,7 @@ func replaceMod(st *mods.State, id string, version mods.Version) error {
 	if e == nil {
 		return mods.ErrNotFound
 	}
-	previous := e.Current
-	e.Previous = &previous
-	e.PreviousUpdateSource = e.UpdateSource
-	e.Current = version
-	// 手動差し替えでも登録済みのGitHub更新元を保持する。導入版だけ不明になる。
-	if version.Source != nil {
-		e.UpdateSource = version.Source
-	}
+	e.Replace(version)
 	return nil
 }
 
@@ -287,21 +281,9 @@ func (s *Server) handleModGitHub(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		names := []string{body.Asset}
-		if body.ID == "rml" {
-			names = append(names, "0Harmony.dll")
-		}
-		version := mods.Version{AddedAt: time.Now().UTC(), Source: &mods.Source{Repo: repo, Tag: release.Tag, Asset: body.Asset}}
-		for _, name := range names {
-			b, err := s.modGitHub.Download(r.Context(), repo, release, name)
-			if err != nil {
-				return err
-			}
-			f, err := store.PutDLL(name, b)
-			if err != nil {
-				return err
-			}
-			version.Files = append(version.Files, f)
+		version, err := store.DownloadVersion(r.Context(), s.modGitHub, repo, release, body.Asset, body.ID == "rml")
+		if err != nil {
+			return err
 		}
 		return replaceMod(st, body.ID, version)
 	})
@@ -411,6 +393,29 @@ func (s *Server) startHeadlessLocked(headlessPath, launchPath, name string) erro
 	args, err := store.LaunchArgs()
 	if err != nil {
 		s.driver.PublishSys("Mod構成を確認できないため起動を中断しました: " + err.Error())
+		return err
+	}
+	ctx := s.backgroundCtx()
+	if len(args) != 0 {
+		st, err := store.Load()
+		if err != nil {
+			return err
+		}
+		updateCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		tag, updateErr := store.UpdateRML(updateCtx, s.modGitHub, st)
+		cancel()
+		if updateErr != nil {
+			s.driver.PublishSys("RMLの自動更新に失敗しました。既存の構成を確認します: " + updateErr.Error())
+			args, err = store.LaunchArgs()
+			if err != nil {
+				s.driver.PublishSys("Mod構成を確認できないため起動を中断しました: " + err.Error())
+				return err
+			}
+		} else if tag != "" {
+			s.driver.PublishSys("RMLとHarmonyを更新しました: " + tag)
+		}
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	return s.driver.StartWithArgs(headlessPath, launchPath, name, args...)
